@@ -36,6 +36,7 @@
 #include "ggml-cuda/mmq.cuh"
 #include "ggml-cuda/mmq-few.cuh"
 #include "ggml-cuda/mmvf.cuh"
+#include "ggml-cuda/mmvf-tall.cuh"
 #include "ggml-cuda/mmvq.cuh"
 #include "ggml-cuda/mmvq-f16.cuh"
 #include "ggml-cuda/moe-weighted-reduction.cuh"
@@ -2217,7 +2218,8 @@ static void ggml_cuda_mul_mat_cublas(ggml_backend_cuda_context & ctx, const ggml
         if (GGML_CUDA_CC_IS_AMD(cc) && src1->ne[1] > 32) {
             compute_type = GGML_TYPE_F32;
         }
-        if (GGML_CUDA_CC_IS_NVIDIA(cc) && src1->ne[1] > (cc >= GGML_CUDA_CC_VOLTA ? 8 : 128)) {
+        if (GGML_CUDA_CC_IS_NVIDIA(cc) && src1->ne[1] > (cc >= GGML_CUDA_CC_PASCAL ? 8 : 128)) {
+            // Pascal emulates BF16 GEMM at ~1 ms per call (Flash-Next on 4 x P100: a 12-token batch took 6x an 8-token one)
             compute_type = GGML_TYPE_F32;
         }
     }
@@ -2635,6 +2637,11 @@ static void ggml_cuda_mul_mat(ggml_backend_cuda_context & ctx, const ggml_tensor
 
     const int cc        = ggml_cuda_info().devices[ctx.device].cc;
     const int warp_size = ggml_cuda_info().devices[ctx.device].warp_size;
+
+    if (ggml_cuda_should_use_mmvf_tall(src0, src1, dst, cc)) {
+        ggml_cuda_mul_mat_vec_tall(ctx, src0, src1, dst);
+        return;
+    }
 
     if (ggml_cuda_should_use_mmvf(src0, cc, warp_size, ne11)) {
         // The custom vector kernel can be used over batched cuBLAS GEMM.

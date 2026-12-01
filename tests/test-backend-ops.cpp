@@ -11147,6 +11147,18 @@ static const ggml_type other_types[] = {
 // Test cases for evaluation: should try to cover edge cases while using small input sizes to keep the runtime low
 static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
     std::vector<std::unique_ptr<test_case>> test_cases;
+
+    // Pascal: tall-narrow F16/BF16 kernel (-sm tensor hyper-connection slices), and BF16 past the F32 cuBLAS threshold
+    for (ggml_type type_a : { GGML_TYPE_BF16, GGML_TYPE_F16 }) {
+        for (int n : { 1, 2, 7, 8, 9, 17, 32, 33 }) {
+            for (int k : { 8, 80, 160, 320, 512 }) {
+                test_cases.emplace_back(new test_mul_mat(type_a, GGML_TYPE_F32, 10240, n, k, {1, 1}, {1, 1}));
+            }
+            test_cases.emplace_back(new test_mul_mat(type_a, GGML_TYPE_F32, 2049, n, 88, {1, 1}, {1, 1}));
+            test_cases.emplace_back(new test_mul_mat(type_a, GGML_TYPE_F32, 320, n + 8, 2560, {1, 1}, {1, 1}));
+        }
+    }
+
     std::default_random_engine rng(0);
 
     // unary ops
