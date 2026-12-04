@@ -2653,21 +2653,31 @@ static __global__ void mul_mat_scale_dense(float * dst, const float * scale,
 }
 
 // strides are in bytes; channel_stride is zero for per-expert scalar scales
+// fork: one block per (i1, i2) row instead of one thread per element. The per-element 64-bit
+// div/mod (emulated on Pascal) made this ~29 us/call on P100 at decode, 2.5x the fork's old
+// get_rows + repeat + mul path (Gemma-4 26B: -3% tg, 2-card tensor split).
 static __global__ void mul_mat_scale_id(float * dst, const float * scale, const int32_t * ids,
-        int64_t ne0, int64_t ne1, int64_t ne2, int64_t ids_s0, int64_t ids_s1,
+        int64_t ne0, int64_t ne1, int64_t ids_s0, int64_t ids_s1,
         size_t channel_stride, size_t expert_stride) {
-    const int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;
-    if (i >= ne0*ne1*ne2) {
-        return;
-    }
-    const int64_t i0 = i % ne0;
-    const int64_t i1 = (i / ne0) % ne1;
-    const int64_t i2 = i / (ne0*ne1);
-    const int64_t expert = ids[i1*ids_s0 + i2*ids_s1];
+    const int64_t row = blockIdx.x;
+    const int64_t i1  = row % ne1;
+    const int64_t i2  = row / ne1;
+    const int32_t expert = ids[i1*ids_s0 + i2*ids_s1];
     if (expert < 0) {
         return;
     }
-    dst[i] *= *(const float *) ((const char *) scale + i0*channel_stride + expert*expert_stride);
+    const char * s = (const char *) scale + (size_t) expert*expert_stride;
+    float * d = dst + row*ne0;
+    if (channel_stride == 0) {
+        const float v = *(const float *) s;
+        for (int64_t i0 = threadIdx.x; i0 < ne0; i0 += blockDim.x) {
+            d[i0] *= v;
+        }
+    } else {
+        for (int64_t i0 = threadIdx.x; i0 < ne0; i0 += blockDim.x) {
+            d[i0] *= *(const float *) (s + i0*channel_stride);
+        }
+    }
 }
 
 static void ggml_cuda_op_mul_mat_scale(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
@@ -2689,10 +2699,11 @@ static void ggml_cuda_op_mul_mat_scale(ggml_backend_cuda_context & ctx, ggml_ten
 
     if (per_expert) {
         const ggml_tensor * ids = dst->src[2];
-        const int64_t total  = ne0*ne1*ne2;
-        const int64_t blocks = (total + CUDA_MUL_MAT_SCALE_BLOCK_SIZE - 1) / CUDA_MUL_MAT_SCALE_BLOCK_SIZE;
-        mul_mat_scale_id<<<blocks, CUDA_MUL_MAT_SCALE_BLOCK_SIZE, 0, stream>>>(
-            dst_d, scale_d, (const int32_t *) ids->data, ne0, ne1, ne2,
+        const int64_t rows = ne1*ne2;
+        GGML_ASSERT(rows <= INT_MAX);
+        const int threads = (int) std::min<int64_t>(CUDA_MUL_MAT_SCALE_BLOCK_SIZE, ((ne0 + WARP_SIZE - 1)/WARP_SIZE)*WARP_SIZE);
+        mul_mat_scale_id<<<(unsigned int) rows, threads, 0, stream>>>(
+            dst_d, scale_d, (const int32_t *) ids->data, ne0, ne1,
             ids->nb[0]/sizeof(int32_t), ids->nb[1]/sizeof(int32_t),
             per_channel_expert ? scale->nb[0] : 0, per_channel_expert ? scale->nb[1] : scale->nb[0]);
     } else {
