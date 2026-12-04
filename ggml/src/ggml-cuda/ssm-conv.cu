@@ -57,7 +57,8 @@ static __global__ void ssm_conv_f32(const float * src0_ptr, const float * src1_p
     }
 }
 
-// one sequence, conv window = cached state row ids[0] (d_conv - 1 columns) + the new tokens of x, then silu.
+// one sequence, conv window = cached state row ids[0] (row 0 of state_src without ids) (d_conv - 1 columns) + the new
+// tokens of x, then silu.
 // Same math as ssm_conv_f32 (b = 0 is passed at run time like its missing bias); also writes the last d_conv - 1
 // columns of the window to state_dst. x may alias dst and state_src may alias state_dst: each thread reads its
 // values before it writes them.
@@ -79,7 +80,7 @@ static __global__ void ssm_conv_state_f32(const float * x, const float * w_ptr, 
     float wr[d_conv] = { 0.0f };
 
     ggml_cuda_pdl_sync();
-    const float * s_row = state_src + ids[0] * state_stride + ch * (d_conv - 1);
+    const float * s_row = state_src + (ids ? ids[0] * state_stride : 0) + ch * (d_conv - 1);
 #pragma unroll
     for (size_t j = 0; j < d_conv; j++) {
         wr[j] = w[ch * stride_w + j];
@@ -267,7 +268,7 @@ void ggml_cuda_op_ssm_conv_state(ggml_backend_cuda_context & ctx, const ggml_ten
     const int64_t n_t = x->ne[1];
 
     GGML_ASSERT(x->type == GGML_TYPE_F32 && conv_w->type == GGML_TYPE_F32 && states->type == GGML_TYPE_F32);
-    GGML_ASSERT(dst->type == GGML_TYPE_F32 && ids->type == GGML_TYPE_I32);
+    GGML_ASSERT(dst->type == GGML_TYPE_F32 && (!ids || ids->type == GGML_TYPE_I32));
     GGML_ASSERT(x->nb[0] == sizeof(float) && conv_w->nb[0] == sizeof(float) && dst->nb[0] == sizeof(float));
     GGML_ASSERT(conv_w->ne[1] == nr && dst->ne[0] == nr && dst->ne[1] == n_t);
     GGML_ASSERT(x->ne[2] == 1 && dst->ne[2] == 1 && n_t <= 32 && nc == 4);
@@ -278,7 +279,7 @@ void ggml_cuda_op_ssm_conv_state(ggml_backend_cuda_context & ctx, const ggml_ten
     const float * x_d  = (const float *) x->data;
     const float * w_d  = (const float *) conv_w->data;
     const float * s_d  = (const float *) states->data;
-    const int32_t * id = (const int32_t *) ids->data;
+    const int32_t * id = ids ? (const int32_t *) ids->data : nullptr;
     float * dst_d      = (float *) dst->data;
     const int64_t s_stride = states->nb[1] / sizeof(float);
 

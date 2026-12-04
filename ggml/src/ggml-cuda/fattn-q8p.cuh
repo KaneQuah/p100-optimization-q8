@@ -78,11 +78,11 @@ static __device__ __forceinline__ uint32_t fattn_q8p_ld16(const char * p) {
 template <int D, int ncols1, int ncols2>
 __launch_bounds__(256, 1)
 static __global__ void flash_attn_ext_q8p(
-        const char * __restrict__ Q,
+        const float2 * __restrict__ Q_f2,
         const char * __restrict__ K,
         const char * __restrict__ V,
-        const char * __restrict__ mask,
-        const char * __restrict__ sinks,
+        const half * __restrict__ mask_h,
+        const float * __restrict__ sinks_f,
         const int  * __restrict__ KV_max,
         const int  * __restrict__ KV_rows,
         float      * __restrict__ dst,
@@ -94,12 +94,21 @@ static __global__ void flash_attn_ext_q8p(
         const uint32_t n_head_log2,
         const float logit_softcap,
         const int32_t ne00, const uint3   ne01, const int32_t ne02, const int32_t ne03,
-                            const int32_t nb01, const int32_t nb02, const int32_t nb03,
+                            const int32_t s01,  const int32_t s02,  const int32_t s03,
         const int32_t ne10, const int32_t ne11, const int32_t ne12, const int32_t ne13,
                             const int32_t nb11, const int32_t nb12, const int64_t nb13,
                             const int32_t nb21, const int32_t nb22, const int64_t nb23,
                             const int32_t ne31, const int32_t ne32, const int32_t ne33,
-                            const int32_t nb31, const int64_t nb32, const int64_t nb33) {
+                            const int32_t s31,  const int64_t s32,  const int64_t s33,
+        const fattn_bias_indexed bias) {
+    // launch_fattn passes Q and mask strides in elements (K and V in bytes: launched with char strides)
+    const char * Q     = (const char *) Q_f2;
+    const char * mask  = (const char *) mask_h;
+    const char * sinks = (const char *) sinks_f;
+    const int32_t nb01 = s01*int32_t(sizeof(float2)), nb02 = s02*int32_t(sizeof(float2)), nb03 = s03*int32_t(sizeof(float2));
+    const int32_t nb31 = s31*int32_t(sizeof(half));
+    const int64_t nb32 = s32*int64_t(sizeof(half)), nb33 = s33*int64_t(sizeof(half));
+    GGML_UNUSED(bias);
     ggml_cuda_pdl_lc();
 #if defined(FLASH_ATTN_AVAILABLE) && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
     constexpr int R = ncols1*ncols2;
@@ -646,8 +655,8 @@ static bool ggml_cuda_fattn_q8p_supported(const ggml_tensor * dst) {
     const ggml_tensor * mask  = dst->src[3];
     const ggml_tensor * sinks = dst->src[4];
 
-    if (dst->src[5]) {
-        return false; // K/V read through kv_rows: MMA kernel only
+    if (dst->src[5] || dst->src[6]) {
+        return false; // K/V read through kv_rows or an indexed bias: not here
     }
     const int cc = ggml_cuda_info().devices[ggml_cuda_get_device()].cc;
     if (cc >= GGML_CUDA_CC_VOLTA || GGML_CUDA_CC_IS_AMD(cc)) {
@@ -681,7 +690,7 @@ static bool ggml_cuda_fattn_q8p_supported(const ggml_tensor * dst) {
 
 template <int D, int ncols1, int ncols2>
 static void ggml_cuda_flash_attn_ext_q8p_case(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
-    launch_fattn<D, ncols1, ncols2>(ctx, dst, flash_attn_ext_q8p<D, ncols1, ncols2>, 256/WARP_SIZE, 0,
+    launch_fattn<D, ncols1, ncols2, char, char>(ctx, dst, flash_attn_ext_q8p<D, ncols1, ncols2>, 256/WARP_SIZE, 0,
         fattn_q8p_cfg<D, ncols1*ncols2>::C, false, false, false, false);
 }
 
