@@ -1688,8 +1688,10 @@ static void * ggml_backend_cuda_comm_init(ggml_backend_t * backends, size_t n_ba
         static_cast<ggml_backend_cuda_context *>(backends[i]->context)->tensor_split = true;
     }
 
-    // 4x P100 (cc 6.0) has neither NCCL support nor the internal AllReduce (needs Volta), so use the P2P one
-    bool all_p100 = n_backends == 4;
+    // P100s (cc 6.0) have neither NCCL support nor the internal AllReduce (needs Volta), so use the P2P one.
+    // 2026-12-05: was n_backends == 4 only. On 2 cards the butterfly fallback stages every exchange through
+    // host memory over the chipset uplink; P2P measured +45% pp / +33% tg (Gemma-4 26B, -sm tensor).
+    bool all_p100 = n_backends >= 2;
     for (size_t i = 0; i < n_backends; i++) {
         all_p100 = all_p100 && ggml_cuda_info().devices[ret->dev_ids[i]].cc == GGML_CUDA_CC_PASCAL;
     }
