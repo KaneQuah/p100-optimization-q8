@@ -7,7 +7,13 @@
 // K/V that are not f16 (q8_0) are dequantized to f16 one chunk at a time.
 // q4_0 / q8_0 K/V (and f16 with GGML_CUDA_FA_FOLD=2) take the fold kernels below instead.
 
-#include "common.cuh"
+#include "common-arch.cuh"
+#include "common-context.cuh"
+#include "common-launch.cuh"
+#include "common-reduce.cuh"
+#include "common-fastdiv.cuh"
+#include "common-float.cuh"
+#include "common-math.cuh"
 #include "fattn-common.cuh"
 #include "fattn-gemm.cuh"
 #include "convert.cuh"

@@ -1,6 +1,12 @@
 #pragma once
 
-#include "common.cuh"
+#include "common-arch.cuh"
+#include "common-context.cuh"
+#include "common-launch.cuh"
+#include "common-reduce.cuh"
+#include "common-fastdiv.cuh"
+#include "common-float.cuh"
+#include "common-math.cuh"
 
 // MUL_MAT_ID of q4_K / q5_K / q6_K experts for prompt processing on cc 6.0 with fp16 math (p60-moe-gemm.cu).
 // Returns false if not applicable. Off unless GGML_CUDA_P60_MOE_GEMM=1.
